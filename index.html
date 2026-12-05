@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Assembly Language IDE</title>
+<style>
+:root{--bg:#f6f6f4;--fg:#1c1c1a;--card:#fff;--bd:#d8d8d2;--ac:#2a6df4;--hi:#fff3b0;--ok:#1a7f4b;--er:#c0392b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17181a;--fg:#e8e8e4;--card:#222427;--bd:#3a3d41;--ac:#6b9bff;--hi:#4a4210;--ok:#4cc88a;--er:#ff7b6b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17181a;--fg:#e8e8e4;--card:#222427;--bd:#3a3d41;--ac:#6b9bff;--hi:#4a4210;--ok:#4cc88a;--er:#ff7b6b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif}
+h1{font-size:18px;margin:0}header{padding:12px 16px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+header span{opacity:.65;font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px;padding:0 16px 16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px;min-width:0}
+.card h2{font-size:13px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.05em;opacity:.7}
+.bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+button{font:inherit;padding:6px 12px;border-radius:7px;border:1px solid var(--bd);background:var(--card);color:var(--fg);cursor:pointer}
+button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+button:disabled{opacity:.45;cursor:default}
+.ed{position:relative;border:1px solid var(--bd);border-radius:8px;overflow:auto;max-height:340px;background:var(--bg)}
+.ed .row{display:flex}
+.gut{padding:6px 0;text-align:right;user-select:none;font:12px/18px ui-monospace,Consolas,monospace;opacity:.8;min-width:44px}
+.gut div{padding:0 6px;cursor:pointer;height:18px}.gut div.cur{background:var(--hi);font-weight:700}.gut div.bp::before{content:"● ";color:var(--er)}
+textarea{flex:1;border:0;outline:0;resize:none;background:transparent;color:var(--fg);font:12px/18px ui-monospace,Consolas,monospace;padding:6px;white-space:pre;overflow:hidden;min-width:300px}
+#msg{margin-top:8px;font-size:13px;min-height:20px}.err{color:var(--er)}.good{color:var(--ok)}
+.regs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.reg{border:1px solid var(--bd);border-radius:7px;padding:4px 6px;font-family:ui-monospace,Consolas,monospace}
+.reg b{display:block;font-size:11px;opacity:.65;font-family:system-ui}.reg.ch{background:var(--hi)}
+.flags{display:flex;gap:6px;margin-top:8px}.fl{flex:1;text-align:center;border:1px solid var(--bd);border-radius:7px;padding:3px;font-family:ui-monospace,monospace}.fl.on{background:var(--ac);color:#fff}
+.sc{overflow-x:auto}table{border-collapse:collapse;font:11px ui-monospace,Consolas,monospace}
+td,th{padding:1px 4px;text-align:center;border:1px solid var(--bd)}th{opacity:.6;font-weight:400}td.w{background:var(--hi)}td.nz{font-weight:700}
+#log{font:12px ui-monospace,monospace;max-height:120px;overflow:auto;white-space:pre-wrap}
+.full{grid-column:1/-1}
+small{opacity:.65}
+</style></head><body>
+<header><h1>Assembly Language IDE</h1><span>16-bit CPU simulator (8086-style subset)</span></header>
+<main>
+<section class="card">
+<h2>Editor</h2>
+<div class="bar">
+<button class="p" id="bAsm">Assemble</button><button id="bStep" disabled>Step</button><button id="bRun" disabled>Run</button><button id="bRst" disabled>Reset</button>
+<select id="sel" style="padding:6px;border-radius:7px;border:1px solid var(--bd);background:var(--card);color:var(--fg)"></select>
+</div>
+<div class="ed"><div class="row"><div class="gut" id="gut"></div><textarea id="src" spellcheck="false" wrap="off"></textarea></div></div>
+<div id="msg"></div>
+<small>Click a line number to toggle a breakpoint. Memory is 256 bytes, little-endian, word operations.</small>
+</section>
+<section class="card">
+<h2>CPU registers</h2>
+<div class="regs" id="regs"></div>
+<div class="flags" id="flags"></div>
+<h2 style="margin-top:12px">Execution log</h2>
+<div id="log"></div>
+</section>
+<section class="card full">
+<h2>Memory (hex bytes, highlighted = last written)</h2>
+<div class="sc"><table id="mem"></table></div>
+<small>Instructions: MOV ADD SUB INC DEC NEG MUL DIV AND OR XOR NOT SHL SHR CMP PUSH POP JMP JE/JZ JNE/JNZ JL JG JLE JGE JC JNC LOOP HLT. Operands: AX BX CX DX SI DI SP BP, numbers (10, 0x1F, 1Fh), [addr], [BX], [SI+4].</small>
+</section>
+</main>
+<script>
+const R=['AX','BX','CX','DX','SI','DI','BP','SP'];
+const SAMPLES={
+"Sum 1..5":"; Sum numbers 1 to 5 into AX, store at [0x10]\nMOV CX, 5\nMOV AX, 0\nloop1:\nADD AX, CX\nLOOP loop1\nMOV [0x10], AX\nHLT",
+"Multiply & divide":"; AX*BX then divide by 7\nMOV AX, 12\nMOV BX, 5\nMUL BX\nMOV [0x20], AX\nMOV CX, 7\nDIV CX\nMOV [0x22], AX\nMOV [0x24], DX\nHLT",
+"Array max":"; store 4 words, find the max\nMOV [0x30], 7\nMOV [0x32], 42\nMOV [0x34], 19\nMOV [0x36], 33\nMOV SI, 0x30\nMOV CX, 4\nMOV AX, 0\nnext:\nMOV BX, [SI]\nCMP BX, AX\nJLE skip\nMOV AX, BX\nskip:\nADD SI, 2\nLOOP next\nMOV [0x40], AX\nHLT",
+"Stack demo":"; swap AX and BX using the stack\nMOV AX, 111\nMOV BX, 222\nPUSH AX\nPUSH BX\nPOP AX\nPOP BX\nHLT"};
+let prog=[],labels={},S,prev,written=[],bps=new Set(),running=false,ready=false;
+const $=id=>document.getElementById(id);
+const sel=$('sel');for(const k in SAMPLES)sel.add(new Option(k,k));
+const src=$('src');src.value=SAMPLES["Sum 1..5"];
+sel.onchange=()=>{src.value=SAMPLES[sel.value];bps.clear();ready=false;draw();setBtn()};
+function setBtn(){$('bStep').disabled=$('bRun').disabled=!ready||S.halted;$('bRst').disabled=!ready}
+function reset(){S={r:{AX:0,BX:0,CX:0,DX:0,SI:0,DI:0,BP:0,SP:256},ip:0,f:{ZF:0,SF:0,CF:0,OF:0},m:new Uint8Array(256),halted:false};prev={...S.r};written=[];$('log').textContent=''}
+reset();
+function msg(t,c){$('msg').textContent=t;$('msg').className=c||''}
+function num(t){t=t.trim();let m;if(/^-?\d+$/.test(t))return +t;if(m=t.match(/^0x([0-9a-f]+)$/i))return parseInt(m[1],16);if(m=t.match(/^([0-9][0-9a-f]*)h$/i))return parseInt(m[1],16);return null}
+function operand(t,ln){t=t.trim();const u=t.toUpperCase();if(R.includes(u))return{k:'r',r:u};
+ let m=u.match(/^\[\s*(?:(AX|BX|CX|DX|SI|DI|BP|SP)\s*)?(?:([+-])?\s*(.+?))?\s*\]$/);
+ if(m&&(m[1]||m[3])){let d=0;if(m[3]){d=num(m[3]);if(d===null)throw`Line ${ln}: bad address "${t}"`;if(m[2]==='-')d=-d}return{k:'m',b:m[1]||null,d}}
+ const n=num(t);if(n!==null)return{k:'i',v:n&0xFFFF};return{k:'l',n:t}}
+const ARITY={MOV:2,ADD:2,SUB:2,AND:2,OR:2,XOR:2,CMP:2,SHL:2,SHR:2,INC:1,DEC:1,NEG:1,NOT:1,MUL:1,DIV:1,PUSH:1,POP:1,HLT:0,JMP:1,JE:1,JZ:1,JNE:1,JNZ:1,JL:1,JG:1,JLE:1,JGE:1,JC:1,JNC:1,LOOP:1};
+function assemble(){prog=[];labels={};const lines=src.value.split('\n');
+ try{lines.forEach((raw,i)=>{let s=raw.split(';')[0].trim();if(!s)return;let m;
+  while(m=s.match(/^([A-Za-z_]\w*):\s*(.*)$/)){if(labels[m[1].toUpperCase()]!==undefined)throw`Line ${i+1}: duplicate label ${m[1]}`;labels[m[1].toUpperCase()]=prog.length;s=m[2]}
+  if(!s)return;const sp=s.search(/\s/);const op=(sp<0?s:s.slice(0,sp)).toUpperCase();const rest=sp<0?'':s.slice(sp).trim();
+  if(!(op in ARITY))throw`Line ${i+1}: unknown instruction "${op}"`;
+  const a=rest?rest.split(','):[];if(a.length!==ARITY[op])throw`Line ${i+1}: ${op} needs ${ARITY[op]} operand(s)`;
+  prog.push({op,a:a.map(x=>operand(x,i+1)),ln:i+1,txt:s})});
+  prog.forEach(p=>p.a.forEach(o=>{if(o.k==='l'&&labels[o.n.toUpperCase()]===undefined)throw`Line ${p.ln}: undefined label "${o.n}"`}));
+  if(!prog.length)throw'Nothing to assemble';
+  reset();ready=true;msg(`Assembled OK: ${prog.length} instructions, ${Object.keys(labels).length} label(s).`,'good')}
+ catch(e){ready=false;msg(String(e),'err')}
+ draw();setBtn()}
+const addr=o=>((o.b?S.r[o.b]:0)+o.d)&0xFF;
+const rd=a=>S.m[a&0xFF]|(S.m[(a+1)&0xFF]<<8);
+function wr(a,v){S.m[a&0xFF]=v&255;S.m[(a+1)&0xFF]=(v>>8)&255;written.push(a&0xFF,(a+1)&0xFF)}
+function get(o){return o.k==='r'?S.r[o.r]:o.k==='i'?o.v:rd(addr(o))}
+function set(o,v){v&=0xFFFF;if(o.k==='r')S.r[o.r]=v;else if(o.k==='m')wr(addr(o),v);else throw'Cannot write to an immediate'}
+function fl(res,cf,of){S.f.ZF=+((res&0xFFFF)===0);S.f.SF=(res>>15)&1;S.f.CF=+cf;S.f.OF=+of}
+function step(){if(S.halted||!ready)return false;const p=prog[S.ip];prev={...S.r};written=[];let nx=S.ip+1,note='';
+ const [x,y]=p.a;const f=S.f;
+ try{switch(p.op){
+ case'MOV':{if(x.k==='m'&&y.k==='m')throw'MOV cannot have two memory operands';const v=get(y);set(x,v);note=`${p.op}: dest = ${v}`;break}
+ case'ADD':{const a=get(x),b=get(y),r=a+b;fl(r,r>0xFFFF,((a^r)&(b^r)&0x8000)!==0);set(x,r);note=`${a} + ${b} = ${r&0xFFFF}`;break}
+ case'SUB':case'CMP':{const a=get(x),b=get(y),r=a-b;fl(r,a<b,((a^b)&(a^r)&0x8000)!==0);if(p.op==='SUB')set(x,r);note=`${a} - ${b} = ${r&0xFFFF}${p.op==='CMP'?' (flags only)':''}`;break}
+ case'AND':case'OR':case'XOR':{const a=get(x),b=get(y),r=p.op==='AND'?a&b:p.op==='OR'?a|b:a^b;fl(r,0,0);set(x,r);note=`${p.op} -> ${r&0xFFFF}`;break}
+ case'NOT':set(x,~get(x));note='bitwise NOT';break;
+ case'NEG':{const a=get(x),r=-a;fl(r,a!==0,a===0x8000);set(x,r);note=`negated -> ${r&0xFFFF}`;break}
+ case'INC':{const a=get(x),r=a+1,c=f.CF;fl(r,c,a===0x7FFF);set(x,r);note=`${a} -> ${r&0xFFFF}`;break}
+ case'DEC':{const a=get(x),r=a-1,c=f.CF;fl(r,c,a===0x8000);set(x,r);note=`${a} -> ${r&0xFFFF}`;break}
+ case'SHL':{const a=get(x),n=get(y)&15,r=a<<n;fl(r,n&&((a>>(16-n))&1),0);set(x,r);note=`shift left ${n}`;break}
+ case'SHR':{const a=get(x),n=get(y)&15,r=a>>>n;fl(r,n&&((a>>(n-1))&1),0);set(x,r);note=`shift right ${n}`;break}
+ case'MUL':{const r=S.r.AX*get(x);S.r.AX=r&0xFFFF;S.r.DX=(r>>>16)&0xFFFF;f.CF=f.OF=+(S.r.DX!==0);note=`DX:AX = ${r}`;break}
+ case'DIV':{const d=get(x);if(!d)throw'Divide by zero';const n=(S.r.DX*65536+S.r.AX);const q=Math.floor(n/d);if(q>0xFFFF)throw'Divide overflow';S.r.AX=q;S.r.DX=n%d;note=`AX = quotient ${q}, DX = remainder ${n%d}`;break}
+ case'PUSH':{S.r.SP=(S.r.SP-2)&0x1FF;wr(S.r.SP,get(x));note=`SP -> ${S.r.SP}`;break}
+ case'POP':{set(x,rd(S.r.SP));S.r.SP=(S.r.SP+2)&0x1FF;note=`SP -> ${S.r.SP}`;break}
+ case'HLT':S.halted=true;note='CPU halted';nx=S.ip;break;
+ default:{const t=labels[x.n.toUpperCase()];let j=false;
+  switch(p.op){case'JMP':j=true;break;case'JE':case'JZ':j=f.ZF;break;case'JNE':case'JNZ':j=!f.ZF;break;case'JL':j=f.SF!==f.OF;break;case'JG':j=!f.ZF&&f.SF===f.OF;break;
+  case'JLE':j=f.ZF||f.SF!==f.OF;break;case'JGE':j=f.SF===f.OF;break;case'JC':j=f.CF;break;case'JNC':j=!f.CF;break;
+  case'LOOP':S.r.CX=(S.r.CX-1)&0xFFFF;j=S.r.CX!==0;break}
+  if(j)nx=t;note=j?`jump taken -> line ${prog[t]?prog[t].ln:'end'}`:'not taken';}}
+ }catch(e){S.halted=true;msg(`Runtime error at line ${p.ln}: ${e}`,'err');log(p,String(e));draw();setBtn();return false}
+ log(p,note);S.ip=nx;if(S.ip>=prog.length&&!S.halted){S.halted=true;msg('Program ended (no HLT).','good')}
+ else if(S.halted&&p.op==='HLT')msg('Program halted normally.','good');
+ draw();setBtn();return !S.halted}
+function log(p,n){const l=$('log');l.textContent+=`L${p.ln}  ${p.txt}   // ${n}\n`;l.scrollTop=l.scrollHeight}
+const h=(v,w)=>v.toString(16).toUpperCase().padStart(w,'0');
+function draw(){
+ $('regs').innerHTML=R.map(r=>`<div class="reg${S.r[r]!==prev[r]?' ch':''}"><b>${r}</b>${h(S.r[r],4)}h <small>${S.r[r]}</small></div>`).join('')+`<div class="reg"><b>IP (instr #)</b>${S.ip}</div>`;
+ $('flags').innerHTML=Object.entries(S.f).map(([k,v])=>`<div class="fl${v?' on':''}">${k} ${v}</div>`).join('');
+ let t='<tr><th></th>'+[...Array(16).keys()].map(i=>`<th>+${h(i,1)}</th>`).join('')+'</tr>';
+ for(let r=0;r<16;r++){t+=`<tr><th>${h(r*16,2)}</th>`;for(let c=0;c<16;c++){const a=r*16+c,v=S.m[a];t+=`<td class="${written.includes(a)?'w':''} ${v?'nz':''}">${h(v,2)}</td>`}t+='</tr>'}
+ $('mem').innerHTML=t;
+ const n=src.value.split('\n').length,cur=ready&&!S.halted&&prog[S.ip]?prog[S.ip].ln:-1;
+ $('gut').innerHTML=[...Array(n).keys()].map(i=>`<div data-l="${i+1}" class="${i+1===cur?'cur':''} ${bps.has(i+1)?'bp':''}">${i+1}</div>`).join('');
+ src.style.height=n*18+14+'px'}
+$('gut').onclick=e=>{const l=+e.target.dataset.l;if(!l)return;bps.has(l)?bps.delete(l):bps.add(l);draw()};
+src.oninput=()=>{ready=false;setBtn();draw()};
+$('bAsm').onclick=assemble;$('bStep').onclick=step;
+$('bRst').onclick=()=>{reset();msg('CPU reset.');draw();setBtn()};
+$('bRun').onclick=()=>{let n=0;do{if(!step())break;n++;if(bps.has(prog[S.ip]?.ln)){msg(`Breakpoint at line ${prog[S.ip].ln}`);break}}while(n<20000);if(n>=20000)msg('Stopped after 20000 steps (possible infinite loop).','err')};
+draw();
+</script></body></html>
